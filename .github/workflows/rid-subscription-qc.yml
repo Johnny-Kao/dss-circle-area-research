@@ -73,13 +73,15 @@ jobs:
         shell: bash
         run: |
           set +e
-          go test -count=1 -v -run '^(TestUpdateSubscriptionAtAreaLimit|TestMemoryStoreSubscriptionUpdateAtAreaLimit)$' ./pkg/rid/operations > ../unit-red.log 2>&1
+          go test -count=1 -v -run '^(TestUpdateSubscriptionAtAreaLimit|TestMemoryStoreSubscriptionUpdateAtAreaLimit|TestMemoryStoreExpiredToExpiredUpdateAtFullCell)$' ./pkg/rid/operations > ../unit-red.log 2>&1
           code=$?
           set -e
           test "$code" -ne 0
           grep -q -- '--- FAIL: TestUpdateSubscriptionAtAreaLimit' ../unit-red.log
           grep -q -- '--- FAIL: TestMemoryStoreSubscriptionUpdateAtAreaLimit' ../unit-red.log
+          grep -q -- '--- FAIL: TestMemoryStoreExpiredToExpiredUpdateAtFullCell' ../unit-red.log
           grep -q 'updating one of 10 existing subscriptions should not be rejected as an 11th' ../unit-red.log
+          grep -q 'an update that remains expired must not consume a live subscription slot' ../unit-red.log
           if grep -Eq '\\[build failed\\]|setup failed|undefined:' ../unit-red.log; then
             echo "A build/setup failure is not a reproduced regression"
             exit 1
@@ -177,8 +179,118 @@ jobs:
         working-directory: dss
         shell: bash
         run: |
+          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^(TestResearchSQLMoveIntoFullCell|TestResearchSQLRenewExpiredSubscriptionIntoFullCell|TestResearchSQLRenewExpiredSubscriptionBelowCap)
+          code=$?
+          set -e
+          test "$code" -ne 0
+          grep -q -- '--- FAIL: TestResearchSQLSubscriptionUpdateAtCap' ../sql-red.log
+          grep -q -- '--- FAIL: TestResearchSQLTimeChangeInSameCellAtCap' ../sql-red.log
+          grep -q -- '--- FAIL: TestResearchSQLExpiredToExpiredUpdateAtFullCell' ../sql-red.log
+          grep -q 'same subscription URL update must not count as an eleventh subscription' ../sql-red.log
+          grep -q 'an update that remains expired must not consume a live subscription slot' ../sql-red.log
+          if grep -Eq '\\[build failed\\]|setup failed|connection refused|no such file' ../sql-red.log; then
+            echo "A build/database setup failure is not a reproduced regression"
+            exit 1
+          fi
+          echo "CONFIRMED SQL RED: the production transaction rejects a same-cell update at cap"
+
+      - name: Apply research-only fix and run SQL GREEN tests
+        working-directory: dss
+        run: |
+          python3 ../research/research/apply_rid_subscription_update_fix.py
+          gofmt -w pkg/rid/operations/subscription.go
+          git diff --check
+          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
+
+      - name: Stop focused-test CockroachDB before upstream full QC
+        if: always()
+        run: |
+          docker stop dss-crdb-for-testing || true
+          docker rm dss-crdb-for-testing || true
+
+      - name: Upstream QC — complete CockroachDB test target
+        working-directory: dss
+        run: make test-go-units-crdb
+
+      - name: Save SQL evidence
+        if: always()
+        run: |
+          git -C dss diff -- pkg/rid/operations/subscription.go > research-fix-sql.diff
+          git -C dss rev-parse HEAD > tested-upstream-sha-sql.txt
+
+      - name: Upload SQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rid-subscription-cockroach-qc-evidence
+          if-no-files-found: warn
+          path: |
+            sql-red.log
+            research-fix-sql.diff
+            upstream-sha.txt
+            tested-upstream-sha-sql.txt
+
+      - name: Ensure CockroachDB cleanup
+        if: always()
+        run: |
+          docker stop dss-crdb-for-testing || true
+          docker rm dss-crdb-for-testing || true
+ --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
           set +e
-          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQLSubscriptionUpdateAtCap$' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root > ../sql-red.log 2>&1
+          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^(TestResearchSQLSubscriptionUpdateAtCap|TestResearchSQLTimeChangeInSameCellAtCap|TestResearchSQLExpiredToExpiredUpdateAtFullCell)
+          code=$?
+          set -e
+          test "$code" -ne 0
+          grep -q -- '--- FAIL: TestResearchSQLSubscriptionUpdateAtCap' ../sql-red.log
+          grep -q 'same subscription URL update must not count as an eleventh subscription' ../sql-red.log
+          if grep -Eq '\\[build failed\\]|setup failed|connection refused|no such file' ../sql-red.log; then
+            echo "A build/database setup failure is not a reproduced regression"
+            exit 1
+          fi
+          echo "CONFIRMED SQL RED: the production transaction rejects a same-cell update at cap"
+
+      - name: Apply research-only fix and run SQL GREEN tests
+        working-directory: dss
+        run: |
+          python3 ../research/research/apply_rid_subscription_update_fix.py
+          gofmt -w pkg/rid/operations/subscription.go
+          git diff --check
+          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
+
+      - name: Stop focused-test CockroachDB before upstream full QC
+        if: always()
+        run: |
+          docker stop dss-crdb-for-testing || true
+          docker rm dss-crdb-for-testing || true
+
+      - name: Upstream QC — complete CockroachDB test target
+        working-directory: dss
+        run: make test-go-units-crdb
+
+      - name: Save SQL evidence
+        if: always()
+        run: |
+          git -C dss diff -- pkg/rid/operations/subscription.go > research-fix-sql.diff
+          git -C dss rev-parse HEAD > tested-upstream-sha-sql.txt
+
+      - name: Upload SQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rid-subscription-cockroach-qc-evidence
+          if-no-files-found: warn
+          path: |
+            sql-red.log
+            research-fix-sql.diff
+            upstream-sha.txt
+            tested-upstream-sha-sql.txt
+
+      - name: Ensure CockroachDB cleanup
+        if: always()
+        run: |
+          docker stop dss-crdb-for-testing || true
+          docker rm dss-crdb-for-testing || true
+ --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root > ../sql-red.log 2>&1
           code=$?
           set -e
           test "$code" -ne 0
