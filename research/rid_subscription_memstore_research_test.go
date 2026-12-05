@@ -33,12 +33,12 @@ func TestMemoryStoreSubscriptionUpdateAtAreaLimit(t *testing.T) {
 	cells := s2.CellUnion{s2.CellID(12494535901059219456)}
 
 	var first *ridmodels.Subscription
-	for i := 0; i < maxSubscriptionsPerArea; i++ {
+	for i := range maxSubscriptionsPerArea {
 		sub, err := insertSubscription(ctx, repo, &ridmodels.Subscription{
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/old",
-			CellsVolume4D: dssmodels.CellsVolume4D{
+			CellsVolume4D: {
 				Cells: cells, StartTime: &startTime, EndTime: &endTime,
 			},
 		})
@@ -73,12 +73,12 @@ func TestMemoryStoreSubscriptionMoveIntoFullCell(t *testing.T) {
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/sub",
-			CellsVolume4D: dssmodels.CellsVolume4D{
+			CellsVolume4D: {
 				Cells: s2.CellUnion{cell}, StartTime: &startTime, EndTime: &endTime,
 			},
 		}
 	}
-	for i := 0; i < maxSubscriptionsPerArea; i++ {
+	for range maxSubscriptionsPerArea {
 		_, err := insertSubscription(ctx, repo, newSub(fullCell))
 		require.NoError(t, err)
 	}
@@ -109,14 +109,14 @@ func TestMemoryStoreSubscriptionExpandIntoFullCell(t *testing.T) {
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/sub",
-			CellsVolume4D: dssmodels.CellsVolume4D{
+			CellsVolume4D: {
 				Cells: s2.CellUnion{cell}, StartTime: &startTime, EndTime: &endTime,
 			},
 		}
 	}
 
 	var candidate *ridmodels.Subscription
-	for i := 0; i < maxSubscriptionsPerArea; i++ {
+	for i := range maxSubscriptionsPerArea {
 		sub, err := insertSubscription(ctx, repo, newSub(cellA))
 		require.NoError(t, err)
 		if i == 0 {
@@ -153,19 +153,19 @@ func TestMemoryStoreExpiredSubscriptionRenewalIntoFullCell(t *testing.T) {
 		Owner: owner,
 		URL:   "https://example.com/expired",
 		Writer: "test-locality",
-		CellsVolume4D: dssmodels.CellsVolume4D{
+		CellsVolume4D: {
 			Cells: cells, StartTime: &expiredStart, EndTime: &expiredEnd,
 		},
 	})
 	require.NoError(t, err)
 	require.NotNil(t, expired)
 
-	for i := 0; i < maxSubscriptionsPerArea; i++ {
+	for range maxSubscriptionsPerArea {
 		_, err := insertSubscription(ctx, repo, &ridmodels.Subscription{
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/live",
-			CellsVolume4D: dssmodels.CellsVolume4D{
+			CellsVolume4D: {
 				Cells: cells, StartTime: &startTime, EndTime: &endTime,
 			},
 		})
@@ -205,19 +205,19 @@ func TestMemoryStoreExpiredToExpiredUpdateAtFullCell(t *testing.T) {
 		Owner: owner,
 		URL:   "https://example.com/expired",
 		Writer: "test-locality",
-		CellsVolume4D: dssmodels.CellsVolume4D{
+		CellsVolume4D: {
 			Cells: cells, StartTime: &oldStart, EndTime: &oldEnd,
 		},
 	})
 	require.NoError(t, err)
 	require.NotNil(t, old)
 
-	for i := 0; i < maxSubscriptionsPerArea; i++ {
+	for range maxSubscriptionsPerArea {
 		_, err := insertSubscription(ctx, repo, &ridmodels.Subscription{
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/live",
-			CellsVolume4D: dssmodels.CellsVolume4D{
+			CellsVolume4D: {
 				Cells: cells, StartTime: &startTime, EndTime: &endTime,
 			},
 		})
