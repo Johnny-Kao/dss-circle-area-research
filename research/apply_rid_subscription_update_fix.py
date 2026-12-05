@@ -22,7 +22,7 @@ s+='''
 // Existing non-expired coverage already counts; expired coverage does not.
 func checkSubscriptionCountOnUpdate(ctx context.Context, repo repos.Repository, old, sub *ridmodels.Subscription) error {
     added := make(s2.CellUnion, 0, len(sub.Cells))
-    oldExpired := old.EndTime != nil && old.EndTime.Before(timestamp.MustFromContext(ctx))
+    oldExpired := old.EndTime == nil || old.EndTime.Before(timestamp.MustFromContext(ctx))
     for _, cell := range sub.Cells {
         if oldExpired || !slices.Contains(old.Cells, cell) {
             added = append(added, cell)
@@ -32,9 +32,7 @@ func checkSubscriptionCountOnUpdate(ctx context.Context, repo repos.Repository, 
         return nil
     }
     onlyAdded := *sub
-    extent := *sub.CellsVolume4D
-    extent.Cells = added
-    onlyAdded.CellsVolume4D = &extent
+    onlyAdded.Cells = added
     return checkSubscriptionCount(ctx, repo, &onlyAdded)
 }
 '''
