@@ -28,7 +28,7 @@ func TestResearchSQLSubscriptionUpdateAtCap(t *testing.T) {
  var first *ridmodels.Subscription
  for i:=0;i<10;i++ {
    id:=dssmodels.ID(uuid.NewString())
-   request,err:=operations.NewInsertSubscriptionPayload(id,owner,"https://example.com/old","test-locality",&dssmodels.CellsVolume4D{Cells:cell,StartTime:&start,EndTime:&end},true)
+   request,err:=operations.NewInsertSubscriptionPayload(id,owner,"https://example.com/old","test-locality",dssmodels.CellsVolume4D{Cells:cell,StartTime:&start,EndTime:&end},true)
    require.NoError(t,err)
    result,err:=store.Transact(ctx,request)
    require.NoError(t,err)
@@ -40,7 +40,7 @@ func TestResearchSQLSubscriptionUpdateAtCap(t *testing.T) {
  count,err:=repo.MaxSubscriptionCountInCellsByOwner(ctx,cell,owner)
  require.NoError(t,err)
  require.Equal(t,10,count)
- request,err:=operations.NewUpdateSubscriptionPayload(first.ID,owner,"https://example.com/new","test-locality",first.Version,&dssmodels.CellsVolume4D{Cells:cell,StartTime:&start,EndTime:&end},true)
+ request,err:=operations.NewUpdateSubscriptionPayload(first.ID,owner,"https://example.com/new","test-locality",first.Version,dssmodels.CellsVolume4D{Cells:cell,StartTime:&start,EndTime:&end},true)
  require.NoError(t,err)
  result,err:=store.Transact(ctx,request)
  require.NoError(t,err,"same subscription URL update must not count as an eleventh subscription")
@@ -63,7 +63,7 @@ func TestResearchSQLMoveIntoFullCell(t *testing.T) {
  end:=time.Now().Add(time.Hour)
  add:=func(cells s2.CellUnion)*ridmodels.Subscription {
    id:=dssmodels.ID(uuid.NewString())
-   request,err:=operations.NewInsertSubscriptionPayload(id,owner,"https://example.com/old","test-locality",&dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
+   request,err:=operations.NewInsertSubscriptionPayload(id,owner,"https://example.com/old","test-locality",dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
    require.NoError(t,err)
    result,err:=store.Transact(ctx,request)
    require.NoError(t,err)
@@ -71,7 +71,7 @@ func TestResearchSQLMoveIntoFullCell(t *testing.T) {
  }
  for i:=0;i<10;i++ {add(full)}
  old:=add(source)
- request,err:=operations.NewUpdateSubscriptionPayload(old.ID,owner,"https://example.com/new","test-locality",old.Version,&dssmodels.CellsVolume4D{Cells:full,StartTime:&start,EndTime:&end},true)
+ request,err:=operations.NewUpdateSubscriptionPayload(old.ID,owner,"https://example.com/new","test-locality",old.Version,dssmodels.CellsVolume4D{Cells:full,StartTime:&start,EndTime:&end},true)
  require.NoError(t,err)
  _,err=store.Transact(ctx,request)
  require.Equal(t,dsserr.Exhausted,stacktrace.GetCode(err))
