@@ -42,7 +42,7 @@ func TestResearchSubscriptionExpandFromFullCellIntoOtherFullCell(t *testing.T) {
  a:=s2.CellID(12494535901059219456)
  b:=s2.CellID(12494535832339742720)
  newSub:=func(cell s2.CellID)*ridmodels.Subscription{
-   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",CellsVolume4D:dssmodels.CellsVolume4D{Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}}
+   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}
  }
  var candidate *ridmodels.Subscription
  for i := range maxSubscriptionsPerArea {
