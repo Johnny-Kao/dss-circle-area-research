@@ -19,16 +19,14 @@ func TestUpdateSubscriptionAtAreaLimit(t *testing.T) {
     cells := s2.CellUnion{s2.CellID(12494535901059219456)}
 
     var first *ridmodels.Subscription
-    for i := 0; i < maxSubscriptionsPerArea; i++ {
+    for i := range maxSubscriptionsPerArea {
         inserted, err := insertSubscription(ctx, repo, &ridmodels.Subscription{
             ID: dssmodels.ID(uuid.NewString()),
             Owner: owner,
             URL: "https://example.com/old",
-            CellsVolume4D: dssmodels.CellsVolume4D{
-                Cells: cells,
-                StartTime: &startTime,
-                EndTime: &endTime,
-            },
+            Cells: cells,
+            StartTime: &startTime,
+            EndTime: &endTime,
         })
         require.NoError(t, err, "setup must allow %d subscriptions", maxSubscriptionsPerArea)
         if i == 0 { first = inserted }
@@ -53,11 +51,9 @@ func TestUpdateSubscriptionBelowAreaLimitControl(t *testing.T) {
         ID: dssmodels.ID(uuid.NewString()),
         Owner: dssmodels.Owner("below-cap-owner"),
         URL: "https://example.com/old",
-        CellsVolume4D: dssmodels.CellsVolume4D{
-            Cells: s2.CellUnion{s2.CellID(12494535901059219456)},
-            StartTime: &startTime,
-            EndTime: &endTime,
-        },
+        Cells: s2.CellUnion{s2.CellID(12494535901059219456)},
+        StartTime: &startTime,
+        EndTime: &endTime,
     })
     require.NoError(t, err)
     updated := *inserted
