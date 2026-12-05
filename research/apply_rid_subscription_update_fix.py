@@ -21,8 +21,12 @@ s+='''
 // checkSubscriptionCountOnUpdate checks cells where the update consumes a new slot.
 // Existing non-expired coverage already counts; expired coverage does not.
 func checkSubscriptionCountOnUpdate(ctx context.Context, repo repos.Repository, old, sub *ridmodels.Subscription) error {
+    now := timestamp.MustFromContext(ctx)
+    if sub.EndTime == nil || sub.EndTime.Before(now) {
+        return nil
+    }
     added := make(s2.CellUnion, 0, len(sub.Cells))
-    oldExpired := old.EndTime == nil || old.EndTime.Before(timestamp.MustFromContext(ctx))
+    oldExpired := old.EndTime == nil || old.EndTime.Before(now)
     for _, cell := range sub.Cells {
         if oldExpired || !slices.Contains(old.Cells, cell) {
             added = append(added, cell)
