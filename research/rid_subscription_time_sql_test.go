@@ -31,7 +31,7 @@ func TestResearchSQLRenewExpiredSubscriptionIntoFullCell(t *testing.T) {
  expiredEnd:=now.Add(-time.Hour)
  old,err:=repo.InsertSubscription(ctx,&ridmodels.Subscription{
   ID:dssmodels.ID(uuid.NewString()), Owner:owner, URL:"https://example.com/expired", Writer:"test-locality",
-  CellsVolume4D:&dssmodels.CellsVolume4D{Cells:cells,StartTime:&expiredStart,EndTime:&expiredEnd},
+  CellsVolume4D:dssmodels.CellsVolume4D{Cells:cells,StartTime:&expiredStart,EndTime:&expiredEnd},
  })
  require.NoError(t,err)
  require.NotNil(t,old)
@@ -39,7 +39,7 @@ func TestResearchSQLRenewExpiredSubscriptionIntoFullCell(t *testing.T) {
  start:=now.Add(-time.Minute)
  end:=now.Add(time.Hour)
  for i:=0;i<10;i++ {
-  req,err:=operations.NewInsertSubscriptionPayload(dssmodels.ID(uuid.NewString()),owner,"https://example.com/live","test-locality",&dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
+  req,err:=operations.NewInsertSubscriptionPayload(dssmodels.ID(uuid.NewString()),owner,"https://example.com/live","test-locality",dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
   require.NoError(t,err)
   _,err=store.Transact(ctx,req)
   require.NoError(t,err)
@@ -51,7 +51,7 @@ func TestResearchSQLRenewExpiredSubscriptionIntoFullCell(t *testing.T) {
  // Change the explicit start time as well: the old start is outside allowed skew.
  newStart:=now
  newEnd:=now.Add(time.Hour)
- req,err:=operations.NewUpdateSubscriptionPayload(old.ID,owner,"https://example.com/renewed","test-locality",old.Version,&dssmodels.CellsVolume4D{Cells:cells,StartTime:&newStart,EndTime:&newEnd},true)
+ req,err:=operations.NewUpdateSubscriptionPayload(old.ID,owner,"https://example.com/renewed","test-locality",old.Version,dssmodels.CellsVolume4D{Cells:cells,StartTime:&newStart,EndTime:&newEnd},true)
  require.NoError(t,err)
  _,err=store.Transact(ctx,req)
  require.Equal(t,dsserr.Exhausted,stacktrace.GetCode(err),"renewal must not silently raise active count from 10 to 11")
@@ -74,7 +74,7 @@ func TestResearchSQLTimeChangeInSameCellAtCap(t *testing.T) {
  end:=now.Add(30*time.Minute)
  var first *ridmodels.Subscription
  for i:=0;i<10;i++ {
-  req,err:=operations.NewInsertSubscriptionPayload(dssmodels.ID(uuid.NewString()),owner,"https://example.com/live","test-locality",&dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
+  req,err:=operations.NewInsertSubscriptionPayload(dssmodels.ID(uuid.NewString()),owner,"https://example.com/live","test-locality",dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
   require.NoError(t,err)
   result,err:=store.Transact(ctx,req)
   require.NoError(t,err)
@@ -82,7 +82,7 @@ func TestResearchSQLTimeChangeInSameCellAtCap(t *testing.T) {
  }
  futureStart:=now.Add(5*time.Minute)
  futureEnd:=now.Add(time.Hour)
- req,err:=operations.NewUpdateSubscriptionPayload(first.ID,owner,"https://example.com/shifted","test-locality",first.Version,&dssmodels.CellsVolume4D{Cells:cells,StartTime:&futureStart,EndTime:&futureEnd},true)
+ req,err:=operations.NewUpdateSubscriptionPayload(first.ID,owner,"https://example.com/shifted","test-locality",first.Version,dssmodels.CellsVolume4D{Cells:cells,StartTime:&futureStart,EndTime:&futureEnd},true)
  require.NoError(t,err)
  _,err=store.Transact(ctx,req)
  require.NoError(t,err,"time shift within same cell must not take an eleventh slot")
@@ -106,12 +106,12 @@ func TestResearchSQLRenewExpiredSubscriptionBelowCap(t *testing.T) {
  oldEnd:=now.Add(-time.Hour)
  old,err:=repo.InsertSubscription(ctx,&ridmodels.Subscription{
   ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/expired",Writer:"test-locality",
-  CellsVolume4D:&dssmodels.CellsVolume4D{Cells:cells,StartTime:&oldStart,EndTime:&oldEnd},
+  CellsVolume4D:dssmodels.CellsVolume4D{Cells:cells,StartTime:&oldStart,EndTime:&oldEnd},
  })
  require.NoError(t,err)
  newStart:=now
  newEnd:=now.Add(time.Hour)
- req,err:=operations.NewUpdateSubscriptionPayload(old.ID,owner,"https://example.com/renewed","test-locality",old.Version,&dssmodels.CellsVolume4D{Cells:cells,StartTime:&newStart,EndTime:&newEnd},true)
+ req,err:=operations.NewUpdateSubscriptionPayload(old.ID,owner,"https://example.com/renewed","test-locality",old.Version,dssmodels.CellsVolume4D{Cells:cells,StartTime:&newStart,EndTime:&newEnd},true)
  require.NoError(t,err)
  _,err=store.Transact(ctx,req)
  require.NoError(t,err)
