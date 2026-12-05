@@ -24,7 +24,7 @@ func TestUpdateSubscriptionAtAreaLimit(t *testing.T) {
             ID: dssmodels.ID(uuid.NewString()),
             Owner: owner,
             URL: "https://example.com/old",
-            CellsVolume4D: &dssmodels.CellsVolume4D{
+            CellsVolume4D: dssmodels.CellsVolume4D{
                 Cells: cells,
                 StartTime: &startTime,
                 EndTime: &endTime,
@@ -53,7 +53,7 @@ func TestUpdateSubscriptionBelowAreaLimitControl(t *testing.T) {
         ID: dssmodels.ID(uuid.NewString()),
         Owner: dssmodels.Owner("below-cap-owner"),
         URL: "https://example.com/old",
-        CellsVolume4D: &dssmodels.CellsVolume4D{
+        CellsVolume4D: dssmodels.CellsVolume4D{
             Cells: s2.CellUnion{s2.CellID(12494535901059219456)},
             StartTime: &startTime,
             EndTime: &endTime,
