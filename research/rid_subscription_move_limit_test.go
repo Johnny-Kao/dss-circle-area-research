@@ -18,9 +18,9 @@ func TestResearchSubscriptionMoveIntoFullCell(t *testing.T) {
  fullCell:=s2.CellID(12494535901059219456)
  sourceCell:=s2.CellID(12494535832339742720)
  newSub:=func(cell s2.CellID)*ridmodels.Subscription{
-   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",CellsVolume4D:dssmodels.CellsVolume4D{Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}}
+   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}
  }
- for i:=0;i<maxSubscriptionsPerArea;i++{
+ for range maxSubscriptionsPerArea {
     _,err:=insertSubscription(ctx,repo,newSub(fullCell))
     require.NoError(t,err)
  }
@@ -45,7 +45,7 @@ func TestResearchSubscriptionExpandFromFullCellIntoOtherFullCell(t *testing.T) {
    return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",CellsVolume4D:dssmodels.CellsVolume4D{Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}}
  }
  var candidate *ridmodels.Subscription
- for i:=0;i<maxSubscriptionsPerArea;i++{
+ for i := range maxSubscriptionsPerArea {
    sub,err:=insertSubscription(ctx,repo,newSub(a))
    require.NoError(t,err)
    if i==0 {candidate=sub}
