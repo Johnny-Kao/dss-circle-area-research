@@ -1,120 +1,179 @@
-name: RID subscription cap SQL and upstream QC research
+name: RID subscription cap — current upstream RED/GREEN and full QC
+
 on:
   workflow_dispatch:
   push:
     branches:
-      - research/rid-subscription-update-limit
+      - research/rid-subscription-update-limit-upstream-2026-12-06
     paths:
       - 'research/rid_subscription_*.go'
       - 'research/apply_rid_subscription_update_fix.py'
       - '.github/workflows/rid-subscription-qc.yml'
+
 permissions:
   contents: read
+
 jobs:
-  upstream-qc:
-    name: RED GREEN + upstream Go QC
+  resolve-upstream:
+    name: Pin one upstream master revision
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Resolve interuss/dss master
+        id: resolve
+        shell: bash
+        run: |
+          sha="$(git ls-remote https://github.com/interuss/dss.git refs/heads/master | awk '{print $1}')"
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Pinned upstream master: $sha"
+
+  unit-and-lint:
+    name: Memory Store RED/GREEN + full Go unit and lint
+    needs: resolve-upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout research harness
+        uses: actions/checkout@v4
         with:
           path: research
-      - uses: actions/checkout@v4
+
+      - name: Checkout pinned upstream DSS
+        uses: actions/checkout@v4
         with:
           repository: interuss/dss
-          ref: master
+          ref: ${{ needs.resolve-upstream.outputs.sha }}
           submodules: recursive
           path: dss
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: dss/go.mod
-          cache-dependency-path: dss/go.sum
-      - name: Record provenance and inject tests
+
+      - name: Use upstream Go toolchain policy
         run: |
+          go env -w GOTOOLCHAIN=go1.25.5+auto
+          go version
+
+      - name: Record provenance and inject research tests
+        run: |
+          echo "${{ needs.resolve-upstream.outputs.sha }}" > upstream-sha.txt
           git -C dss rev-parse HEAD
           cp research/research/rid_subscription_update_limit_test.go dss/pkg/rid/operations/rid_subscription_update_limit_research_test.go
           cp research/research/rid_subscription_move_limit_test.go dss/pkg/rid/operations/rid_subscription_move_limit_research_test.go
-          cp research/research/rid_subscription_sql_research_test.go dss/pkg/rid/store/sqlstore/rid_subscription_sql_research_test.go
-          cp research/research/rid_subscription_time_sql_test.go dss/pkg/rid/store/sqlstore/rid_subscription_time_sql_research_test.go
-          gofmt -w dss/pkg/rid/operations/rid_subscription_*_research_test.go dss/pkg/rid/store/sqlstore/rid_subscription_*_research_test.go
+          cp research/research/rid_subscription_memstore_research_test.go dss/pkg/rid/operations/rid_subscription_memstore_research_test.go
+          gofmt -w dss/pkg/rid/operations/rid_subscription_*_research_test.go
           git -C dss diff --check
-      - name: RED - prove the update at limit fails only at the expected assertion
+
+      - name: RED controls — movement and expansion into a full cell remain rejected
+        working-directory: dss
+        run: |
+          go test -count=1 -v -run '^(TestUpdateSubscriptionBelowAreaLimitControl|TestResearchSubscriptionMoveIntoFullCell|TestResearchSubscriptionExpandFromFullCellIntoOtherFullCell|TestMemoryStoreSubscriptionMoveIntoFullCell|TestMemoryStoreSubscriptionExpandIntoFullCell)$' ./pkg/rid/operations
+
+      - name: RED — same-cell update at cap is incorrectly rejected
         working-directory: dss
         shell: bash
         run: |
-          go test -count=1 -run '^TestResearchSubscription(MoveIntoFullCell|ExpandFromFullCellIntoOtherFullCell)$|^TestUpdateSubscriptionBelowAreaLimitControl$' ./pkg/rid/operations
           set +e
-          go test -count=1 -v -run '^TestUpdateSubscriptionAtAreaLimit$' ./pkg/rid/operations > ../unit-red.log 2>&1
+          go test -count=1 -v -run '^(TestUpdateSubscriptionAtAreaLimit|TestMemoryStoreSubscriptionUpdateAtAreaLimit)$' ./pkg/rid/operations > ../unit-red.log 2>&1
           code=$?
           set -e
           test "$code" -ne 0
           grep -q -- '--- FAIL: TestUpdateSubscriptionAtAreaLimit' ../unit-red.log
+          grep -q -- '--- FAIL: TestMemoryStoreSubscriptionUpdateAtAreaLimit' ../unit-red.log
           grep -q 'updating one of 10 existing subscriptions should not be rejected as an 11th' ../unit-red.log
+          if grep -Eq '\\[build failed\\]|setup failed|undefined:' ../unit-red.log; then
+            echo "A build/setup failure is not a reproduced regression"
+            exit 1
+          fi
+          echo "CONFIRMED RED: existing subscription updates are counted as additional subscriptions"
+
       - name: Apply research-only fix
         working-directory: dss
         run: |
           python3 ../research/research/apply_rid_subscription_update_fix.py
           gofmt -w pkg/rid/operations/subscription.go
           git diff --check
-      - name: GREEN - focused tests
+
+      - name: GREEN — complete RID operations package
         working-directory: dss
         run: go test -count=1 -v ./pkg/rid/operations
-      - name: Upstream QC - complete Go unit test target
+
+      - name: Upstream QC — complete Go unit test target
         working-directory: dss
         run: make test-go-units
-      - name: Upstream QC - Go linter
+
+      - name: Upstream QC — Go linter
         working-directory: dss
         run: make go-lint
-      - name: Record patch and RED evidence
+
+      - name: Save unit evidence
         if: always()
         run: |
           git -C dss diff -- pkg/rid/operations/subscription.go > research-fix.diff
-      - uses: actions/upload-artifact@v4
+          git -C dss rev-parse HEAD > tested-upstream-sha.txt
+
+      - name: Upload unit evidence
         if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: rid-unit-qc-evidence
+          name: rid-subscription-unit-qc-evidence
+          if-no-files-found: warn
           path: |
             unit-red.log
             research-fix.diff
+            upstream-sha.txt
+            tested-upstream-sha.txt
 
   cockroach-sql:
-    name: SQL RED GREEN + upstream CockroachDB QC
+    name: CockroachDB RED/GREEN + full SQL QC
+    needs: resolve-upstream
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout research harness
+        uses: actions/checkout@v4
         with:
           path: research
-      - uses: actions/checkout@v4
+
+      - name: Checkout pinned upstream DSS
+        uses: actions/checkout@v4
         with:
           repository: interuss/dss
-          ref: master
+          ref: ${{ needs.resolve-upstream.outputs.sha }}
           submodules: recursive
           path: dss
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: dss/go.mod
-          cache-dependency-path: dss/go.sum
-      - name: Inject tests
+
+      - name: Use upstream Go toolchain policy
         run: |
+          go env -w GOTOOLCHAIN=go1.25.5+auto
+          go version
+
+      - name: Record provenance and inject SQL tests
+        run: |
+          echo "${{ needs.resolve-upstream.outputs.sha }}" > upstream-sha.txt
           git -C dss rev-parse HEAD
           cp research/research/rid_subscription_sql_research_test.go dss/pkg/rid/store/sqlstore/rid_subscription_sql_research_test.go
           cp research/research/rid_subscription_time_sql_test.go dss/pkg/rid/store/sqlstore/rid_subscription_time_sql_research_test.go
-          cp research/research/rid_subscription_update_limit_test.go dss/pkg/rid/operations/rid_subscription_update_limit_research_test.go
-          cp research/research/rid_subscription_move_limit_test.go dss/pkg/rid/operations/rid_subscription_move_limit_research_test.go
-          gofmt -w dss/pkg/rid/operations/rid_subscription_*_research_test.go dss/pkg/rid/store/sqlstore/rid_subscription_*_research_test.go
-      - name: Start CockroachDB and migrate using upstream commands
+          gofmt -w dss/pkg/rid/store/sqlstore/rid_subscription_*_research_test.go
+          git -C dss diff --check
+
+      - name: Start CockroachDB and apply current upstream migrations
         working-directory: dss
         run: |
           docker run -d --name dss-crdb-for-testing -p 26257:26257 -p 8080:8080 cockroachdb/cockroach:v24.1.3 start-single-node --insecure
+          ready=false
           for i in $(seq 1 60); do
-            if docker logs dss-crdb-for-testing 2>&1 | grep -q 'nodeID'; then break; fi
+            if docker logs dss-crdb-for-testing 2>&1 | grep -q 'nodeID'; then
+              ready=true
+              break
+            fi
             sleep 2
           done
+          test "$ready" = true
           go run ./cmds/db-manager/main.go migrate --schemas_dir ./build/db_schemas/rid --db_version latest --datastore_host localhost
           go run ./cmds/db-manager/main.go migrate --schemas_dir ./build/db_schemas/scd --db_version latest --datastore_host localhost
           go run ./cmds/db-manager/main.go migrate --schemas_dir ./build/db_schemas/aux_ --db_version latest --datastore_host localhost
-      - name: SQL RED - verify actual transaction fails at full cap
+
+      - name: SQL RED — same-cell update at cap fails on untouched upstream
         working-directory: dss
         shell: bash
         run: |
@@ -124,28 +183,50 @@ jobs:
           set -e
           test "$code" -ne 0
           grep -q -- '--- FAIL: TestResearchSQLSubscriptionUpdateAtCap' ../sql-red.log
-          grep -q 'same subscription URL update must not count as an eleventh' ../sql-red.log
-      - name: GREEN - apply fix and rerun SQL invariants
+          grep -q 'same subscription URL update must not count as an eleventh subscription' ../sql-red.log
+          if grep -Eq '\\[build failed\\]|setup failed|connection refused|no such file' ../sql-red.log; then
+            echo "A build/database setup failure is not a reproduced regression"
+            exit 1
+          fi
+          echo "CONFIRMED SQL RED: the production transaction rejects a same-cell update at cap"
+
+      - name: Apply research-only fix and run SQL GREEN tests
         working-directory: dss
         run: |
           python3 ../research/research/apply_rid_subscription_update_fix.py
           gofmt -w pkg/rid/operations/subscription.go
+          git diff --check
           go test -count=1 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
-      - name: Stop first CRDB before upstream's own QC target
+
+      - name: Stop focused-test CockroachDB before upstream full QC
         if: always()
         run: |
           docker stop dss-crdb-for-testing || true
           docker rm dss-crdb-for-testing || true
-      - name: Upstream QC - full CockroachDB test target
+
+      - name: Upstream QC — complete CockroachDB test target
         working-directory: dss
         run: make test-go-units-crdb
-      - name: Save evidence
+
+      - name: Save SQL evidence
+        if: always()
+        run: |
+          git -C dss diff -- pkg/rid/operations/subscription.go > research-fix-sql.diff
+          git -C dss rev-parse HEAD > tested-upstream-sha-sql.txt
+
+      - name: Upload SQL evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rid-sql-qc-evidence
-          path: sql-red.log
-      - name: Ensure cleanup
+          name: rid-subscription-cockroach-qc-evidence
+          if-no-files-found: warn
+          path: |
+            sql-red.log
+            research-fix-sql.diff
+            upstream-sha.txt
+            tested-upstream-sha-sql.txt
+
+      - name: Ensure CockroachDB cleanup
         if: always()
         run: |
           docker stop dss-crdb-for-testing || true
