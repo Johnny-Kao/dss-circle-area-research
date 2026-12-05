@@ -18,7 +18,7 @@ func TestResearchSubscriptionMoveIntoFullCell(t *testing.T) {
  fullCell:=s2.CellID(12494535901059219456)
  sourceCell:=s2.CellID(12494535832339742720)
  newSub:=func(cell s2.CellID)*ridmodels.Subscription{
-   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",CellsVolume4D:&dssmodels.CellsVolume4D{Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}}
+   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",CellsVolume4D:dssmodels.CellsVolume4D{Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}}
  }
  for i:=0;i<maxSubscriptionsPerArea;i++{
     _,err:=insertSubscription(ctx,repo,newSub(fullCell))
@@ -27,7 +27,7 @@ func TestResearchSubscriptionMoveIntoFullCell(t *testing.T) {
  source,err:=insertSubscription(ctx,repo,newSub(sourceCell))
  require.NoError(t,err)
  attempt:=*source
- attempt.CellsVolume4D=&dssmodels.CellsVolume4D{Cells:s2.CellUnion{fullCell},StartTime:&startTime,EndTime:&endTime}
+ attempt.CellsVolume4D=dssmodels.CellsVolume4D{Cells:s2.CellUnion{fullCell},StartTime:&startTime,EndTime:&endTime}
  _,err=updateSubscription(ctx,repo,&attempt)
  require.Equal(t,dsserr.Exhausted,stacktrace.GetCode(err),"moving into a full target cell must remain rejected")
  stored,err:=repo.GetSubscription(ctx,source.ID)
@@ -42,7 +42,7 @@ func TestResearchSubscriptionExpandFromFullCellIntoOtherFullCell(t *testing.T) {
  a:=s2.CellID(12494535901059219456)
  b:=s2.CellID(12494535832339742720)
  newSub:=func(cell s2.CellID)*ridmodels.Subscription{
-   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",CellsVolume4D:&dssmodels.CellsVolume4D{Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}}
+   return &ridmodels.Subscription{ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/sub",CellsVolume4D:dssmodels.CellsVolume4D{Cells:s2.CellUnion{cell},StartTime:&startTime,EndTime:&endTime}}
  }
  var candidate *ridmodels.Subscription
  for i:=0;i<maxSubscriptionsPerArea;i++{
@@ -53,7 +53,7 @@ func TestResearchSubscriptionExpandFromFullCellIntoOtherFullCell(t *testing.T) {
    require.NoError(t,err)
  }
  update:=*candidate
- update.CellsVolume4D=&dssmodels.CellsVolume4D{Cells:s2.CellUnion{a,b},StartTime:&startTime,EndTime:&endTime}
+ update.CellsVolume4D=dssmodels.CellsVolume4D{Cells:s2.CellUnion{a,b},StartTime:&startTime,EndTime:&endTime}
  _,err:=updateSubscription(ctx,repo,&update)
  require.Equal(t,dsserr.Exhausted,stacktrace.GetCode(err),"expansion into an already-full second cell must be rejected")
 }
