@@ -190,3 +190,51 @@ func TestMemoryStoreExpiredSubscriptionRenewalIntoFullCell(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, maxSubscriptionsPerArea, count)
 }
+
+func TestMemoryStoreExpiredToExpiredUpdateAtFullCell(t *testing.T) {
+	ctx := newTestContext()
+	repo := newResearchMemoryRepo(t, ctx)
+	owner := dssmodels.Owner("memory-expired-to-expired-at-cap")
+	cells := s2.CellUnion{s2.CellID(12494535901059219456)}
+	now := fakeClock.Now()
+	oldStart := now.Add(-4 * time.Minute)
+	oldEnd := now.Add(-3 * time.Minute)
+
+	old, err := repo.InsertSubscription(ctx, &ridmodels.Subscription{
+		ID:    dssmodels.ID(uuid.NewString()),
+		Owner: owner,
+		URL:   "https://example.com/expired",
+		Writer: "test-locality",
+		CellsVolume4D: dssmodels.CellsVolume4D{
+			Cells: cells, StartTime: &oldStart, EndTime: &oldEnd,
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, old)
+
+	for i := 0; i < maxSubscriptionsPerArea; i++ {
+		_, err := insertSubscription(ctx, repo, &ridmodels.Subscription{
+			ID:    dssmodels.ID(uuid.NewString()),
+			Owner: owner,
+			URL:   "https://example.com/live",
+			CellsVolume4D: dssmodels.CellsVolume4D{
+				Cells: cells, StartTime: &startTime, EndTime: &endTime,
+			},
+		})
+		require.NoError(t, err)
+	}
+
+	newStart := now.Add(-2 * time.Minute)
+	newEnd := now.Add(-time.Minute)
+	request, err := NewUpdateSubscriptionPayload(
+		old.ID, owner, "https://example.com/still-expired", "test-locality", old.Version,
+		dssmodels.CellsVolume4D{Cells: cells, StartTime: &newStart, EndTime: &newEnd}, true,
+	)
+	require.NoError(t, err)
+
+	_, err = executeUpdateSubscription(ctx, repo, request)
+	require.NoError(t, err, "an update that remains expired must not consume a live subscription slot")
+	count, err := repo.MaxSubscriptionCountInCellsByOwner(ctx, cells, owner)
+	require.NoError(t, err)
+	require.Equal(t, maxSubscriptionsPerArea, count)
+}
