@@ -26,7 +26,7 @@ func TestResearchSQLSubscriptionUpdateAtCap(t *testing.T) {
  start:=time.Now().Add(-time.Minute)
  end:=time.Now().Add(time.Hour)
  var first *ridmodels.Subscription
- for i:=0;i<10;i++ {
+ for i := range 10 {
    id:=dssmodels.ID(uuid.NewString())
    request,err:=operations.NewInsertSubscriptionPayload(id,owner,"https://example.com/old","test-locality",dssmodels.CellsVolume4D{Cells:cell,StartTime:&start,EndTime:&end},true)
    require.NoError(t,err)
@@ -69,7 +69,7 @@ func TestResearchSQLMoveIntoFullCell(t *testing.T) {
    require.NoError(t,err)
    return result.(*operations.SubscriptionResult).Subscription
  }
- for i:=0;i<10;i++ {add(full)}
+ for range 10 {add(full)}
  old:=add(source)
  request,err:=operations.NewUpdateSubscriptionPayload(old.ID,owner,"https://example.com/new","test-locality",old.Version,dssmodels.CellsVolume4D{Cells:full,StartTime:&start,EndTime:&end},true)
  require.NoError(t,err)

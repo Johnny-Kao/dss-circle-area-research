@@ -31,14 +31,14 @@ func TestResearchSQLRenewExpiredSubscriptionIntoFullCell(t *testing.T) {
  expiredEnd:=now.Add(-time.Hour)
  old,err:=repo.InsertSubscription(ctx,&ridmodels.Subscription{
   ID:dssmodels.ID(uuid.NewString()), Owner:owner, URL:"https://example.com/expired", Writer:"test-locality",
-  CellsVolume4D:dssmodels.CellsVolume4D{Cells:cells,StartTime:&expiredStart,EndTime:&expiredEnd},
+  Cells:cells,StartTime:&expiredStart,EndTime:&expiredEnd,
  })
  require.NoError(t,err)
  require.NotNil(t,old)
 
  start:=now.Add(-time.Minute)
  end:=now.Add(time.Hour)
- for i:=0;i<10;i++ {
+ for range 10 {
   req,err:=operations.NewInsertSubscriptionPayload(dssmodels.ID(uuid.NewString()),owner,"https://example.com/live","test-locality",dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
   require.NoError(t,err)
   _,err=store.Transact(ctx,req)
@@ -73,7 +73,7 @@ func TestResearchSQLTimeChangeInSameCellAtCap(t *testing.T) {
  start:=now.Add(-time.Minute)
  end:=now.Add(30*time.Minute)
  var first *ridmodels.Subscription
- for i:=0;i<10;i++ {
+ for i := range 10 {
   req,err:=operations.NewInsertSubscriptionPayload(dssmodels.ID(uuid.NewString()),owner,"https://example.com/live","test-locality",dssmodels.CellsVolume4D{Cells:cells,StartTime:&start,EndTime:&end},true)
   require.NoError(t,err)
   result,err:=store.Transact(ctx,req)
@@ -106,7 +106,7 @@ func TestResearchSQLRenewExpiredSubscriptionBelowCap(t *testing.T) {
  oldEnd:=now.Add(-time.Hour)
  old,err:=repo.InsertSubscription(ctx,&ridmodels.Subscription{
   ID:dssmodels.ID(uuid.NewString()),Owner:owner,URL:"https://example.com/expired",Writer:"test-locality",
-  CellsVolume4D:dssmodels.CellsVolume4D{Cells:cells,StartTime:&oldStart,EndTime:&oldEnd},
+  Cells:cells,StartTime:&oldStart,EndTime:&oldEnd,
  })
  require.NoError(t,err)
  newStart:=now
@@ -137,16 +137,14 @@ func TestResearchSQLExpiredToExpiredUpdateAtFullCell(t *testing.T) {
 		Owner: owner,
 		URL:   "https://example.com/expired",
 		Writer: "test-locality",
-		CellsVolume4D: dssmodels.CellsVolume4D{
-			Cells: cells, StartTime: &oldStart, EndTime: &oldEnd,
-		},
+		Cells: cells, StartTime: &oldStart, EndTime: &oldEnd,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, old)
 
 	liveStart := now.Add(-time.Minute)
 	liveEnd := now.Add(time.Hour)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		request, err := operations.NewInsertSubscriptionPayload(
 			dssmodels.ID(uuid.NewString()), owner, "https://example.com/live", "test-locality",
 			dssmodels.CellsVolume4D{Cells: cells, StartTime: &liveStart, EndTime: &liveEnd}, true,
