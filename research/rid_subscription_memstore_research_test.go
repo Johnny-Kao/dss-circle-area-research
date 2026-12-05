@@ -38,9 +38,7 @@ func TestMemoryStoreSubscriptionUpdateAtAreaLimit(t *testing.T) {
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/old",
-			CellsVolume4D: {
-				Cells: cells, StartTime: &startTime, EndTime: &endTime,
-			},
+			Cells: cells, StartTime: &startTime, EndTime: &endTime,
 		})
 		require.NoError(t, err)
 		if i == 0 {
@@ -73,9 +71,7 @@ func TestMemoryStoreSubscriptionMoveIntoFullCell(t *testing.T) {
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/sub",
-			CellsVolume4D: {
-				Cells: s2.CellUnion{cell}, StartTime: &startTime, EndTime: &endTime,
-			},
+			Cells: s2.CellUnion{cell}, StartTime: &startTime, EndTime: &endTime,
 		}
 	}
 	for range maxSubscriptionsPerArea {
@@ -109,9 +105,7 @@ func TestMemoryStoreSubscriptionExpandIntoFullCell(t *testing.T) {
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/sub",
-			CellsVolume4D: {
-				Cells: s2.CellUnion{cell}, StartTime: &startTime, EndTime: &endTime,
-			},
+			Cells: s2.CellUnion{cell}, StartTime: &startTime, EndTime: &endTime,
 		}
 	}
 
@@ -153,9 +147,7 @@ func TestMemoryStoreExpiredSubscriptionRenewalIntoFullCell(t *testing.T) {
 		Owner: owner,
 		URL:   "https://example.com/expired",
 		Writer: "test-locality",
-		CellsVolume4D: {
-			Cells: cells, StartTime: &expiredStart, EndTime: &expiredEnd,
-		},
+		Cells: cells, StartTime: &expiredStart, EndTime: &expiredEnd,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, expired)
@@ -165,9 +157,7 @@ func TestMemoryStoreExpiredSubscriptionRenewalIntoFullCell(t *testing.T) {
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/live",
-			CellsVolume4D: {
-				Cells: cells, StartTime: &startTime, EndTime: &endTime,
-			},
+			Cells: cells, StartTime: &startTime, EndTime: &endTime,
 		})
 		require.NoError(t, err)
 	}
@@ -205,9 +195,7 @@ func TestMemoryStoreExpiredToExpiredUpdateAtFullCell(t *testing.T) {
 		Owner: owner,
 		URL:   "https://example.com/expired",
 		Writer: "test-locality",
-		CellsVolume4D: {
-			Cells: cells, StartTime: &oldStart, EndTime: &oldEnd,
-		},
+		Cells: cells, StartTime: &oldStart, EndTime: &oldEnd,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, old)
@@ -217,9 +205,7 @@ func TestMemoryStoreExpiredToExpiredUpdateAtFullCell(t *testing.T) {
 			ID:    dssmodels.ID(uuid.NewString()),
 			Owner: owner,
 			URL:   "https://example.com/live",
-			CellsVolume4D: {
-				Cells: cells, StartTime: &startTime, EndTime: &endTime,
-			},
+			Cells: cells, StartTime: &startTime, EndTime: &endTime,
 		})
 		require.NoError(t, err)
 	}
