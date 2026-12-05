@@ -63,12 +63,12 @@ jobs:
           gofmt -w dss/pkg/rid/operations/rid_subscription_*_research_test.go
           git -C dss diff --check
 
-      - name: RED controls — movement and expansion into a full cell remain rejected
+      - name: RED controls — below-cap updates and new-capacity protections
         working-directory: dss
         run: |
-          go test -count=1 -v -run '^(TestUpdateSubscriptionBelowAreaLimitControl|TestResearchSubscriptionMoveIntoFullCell|TestResearchSubscriptionExpandFromFullCellIntoOtherFullCell|TestMemoryStoreSubscriptionMoveIntoFullCell|TestMemoryStoreSubscriptionExpandIntoFullCell)$' ./pkg/rid/operations
+          go test -count=1 -v -run '^(TestUpdateSubscriptionBelowAreaLimitControl|TestResearchSubscriptionMoveIntoFullCell|TestResearchSubscriptionExpandFromFullCellIntoOtherFullCell|TestMemoryStoreSubscriptionMoveIntoFullCell|TestMemoryStoreSubscriptionExpandIntoFullCell|TestMemoryStoreExpiredSubscriptionRenewalIntoFullCell)$' ./pkg/rid/operations
 
-      - name: RED — same-cell update at cap is incorrectly rejected
+      - name: RED — same-cell and still-expired updates at cap are incorrectly rejected
         working-directory: dss
         shell: bash
         run: |
@@ -86,7 +86,7 @@ jobs:
             echo "A build/setup failure is not a reproduced regression"
             exit 1
           fi
-          echo "CONFIRMED RED: existing subscription updates are counted as additional subscriptions"
+          echo "CONFIRMED RED: update admission counts the subscription being updated"
 
       - name: Apply research-only fix
         working-directory: dss
@@ -175,11 +175,17 @@ jobs:
           go run ./cmds/db-manager/main.go migrate --schemas_dir ./build/db_schemas/scd --db_version latest --datastore_host localhost
           go run ./cmds/db-manager/main.go migrate --schemas_dir ./build/db_schemas/aux_ --db_version latest --datastore_host localhost
 
-      - name: SQL RED — same-cell update at cap fails on untouched upstream
+      - name: SQL RED controls — moves and valid renewals preserve the cap
+        working-directory: dss
+        run: |
+          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^(TestResearchSQLMoveIntoFullCell|TestResearchSQLRenewExpiredSubscriptionIntoFullCell|TestResearchSQLRenewExpiredSubscriptionBelowCap)$' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
+
+      - name: SQL RED — same-cell and still-expired updates at cap are incorrectly rejected
         working-directory: dss
         shell: bash
         run: |
-          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^(TestResearchSQLMoveIntoFullCell|TestResearchSQLRenewExpiredSubscriptionIntoFullCell|TestResearchSQLRenewExpiredSubscriptionBelowCap)
+          set +e
+          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^(TestResearchSQLSubscriptionUpdateAtCap|TestResearchSQLTimeChangeInSameCellAtCap|TestResearchSQLExpiredToExpiredUpdateAtFullCell)$' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root > ../sql-red.log 2>&1
           code=$?
           set -e
           test "$code" -ne 0
@@ -192,115 +198,7 @@ jobs:
             echo "A build/database setup failure is not a reproduced regression"
             exit 1
           fi
-          echo "CONFIRMED SQL RED: the production transaction rejects a same-cell update at cap"
-
-      - name: Apply research-only fix and run SQL GREEN tests
-        working-directory: dss
-        run: |
-          python3 ../research/research/apply_rid_subscription_update_fix.py
-          gofmt -w pkg/rid/operations/subscription.go
-          git diff --check
-          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
-
-      - name: Stop focused-test CockroachDB before upstream full QC
-        if: always()
-        run: |
-          docker stop dss-crdb-for-testing || true
-          docker rm dss-crdb-for-testing || true
-
-      - name: Upstream QC — complete CockroachDB test target
-        working-directory: dss
-        run: make test-go-units-crdb
-
-      - name: Save SQL evidence
-        if: always()
-        run: |
-          git -C dss diff -- pkg/rid/operations/subscription.go > research-fix-sql.diff
-          git -C dss rev-parse HEAD > tested-upstream-sha-sql.txt
-
-      - name: Upload SQL evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rid-subscription-cockroach-qc-evidence
-          if-no-files-found: warn
-          path: |
-            sql-red.log
-            research-fix-sql.diff
-            upstream-sha.txt
-            tested-upstream-sha-sql.txt
-
-      - name: Ensure CockroachDB cleanup
-        if: always()
-        run: |
-          docker stop dss-crdb-for-testing || true
-          docker rm dss-crdb-for-testing || true
- --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
-          set +e
-          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^(TestResearchSQLSubscriptionUpdateAtCap|TestResearchSQLTimeChangeInSameCellAtCap|TestResearchSQLExpiredToExpiredUpdateAtFullCell)
-          code=$?
-          set -e
-          test "$code" -ne 0
-          grep -q -- '--- FAIL: TestResearchSQLSubscriptionUpdateAtCap' ../sql-red.log
-          grep -q 'same subscription URL update must not count as an eleventh subscription' ../sql-red.log
-          if grep -Eq '\\[build failed\\]|setup failed|connection refused|no such file' ../sql-red.log; then
-            echo "A build/database setup failure is not a reproduced regression"
-            exit 1
-          fi
-          echo "CONFIRMED SQL RED: the production transaction rejects a same-cell update at cap"
-
-      - name: Apply research-only fix and run SQL GREEN tests
-        working-directory: dss
-        run: |
-          python3 ../research/research/apply_rid_subscription_update_fix.py
-          gofmt -w pkg/rid/operations/subscription.go
-          git diff --check
-          go test -count=1 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
-
-      - name: Stop focused-test CockroachDB before upstream full QC
-        if: always()
-        run: |
-          docker stop dss-crdb-for-testing || true
-          docker rm dss-crdb-for-testing || true
-
-      - name: Upstream QC — complete CockroachDB test target
-        working-directory: dss
-        run: make test-go-units-crdb
-
-      - name: Save SQL evidence
-        if: always()
-        run: |
-          git -C dss diff -- pkg/rid/operations/subscription.go > research-fix-sql.diff
-          git -C dss rev-parse HEAD > tested-upstream-sha-sql.txt
-
-      - name: Upload SQL evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rid-subscription-cockroach-qc-evidence
-          if-no-files-found: warn
-          path: |
-            sql-red.log
-            research-fix-sql.diff
-            upstream-sha.txt
-            tested-upstream-sha-sql.txt
-
-      - name: Ensure CockroachDB cleanup
-        if: always()
-        run: |
-          docker stop dss-crdb-for-testing || true
-          docker rm dss-crdb-for-testing || true
- --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root > ../sql-red.log 2>&1
-          code=$?
-          set -e
-          test "$code" -ne 0
-          grep -q -- '--- FAIL: TestResearchSQLSubscriptionUpdateAtCap' ../sql-red.log
-          grep -q 'same subscription URL update must not count as an eleventh subscription' ../sql-red.log
-          if grep -Eq '\\[build failed\\]|setup failed|connection refused|no such file' ../sql-red.log; then
-            echo "A build/database setup failure is not a reproduced regression"
-            exit 1
-          fi
-          echo "CONFIRMED SQL RED: the production transaction rejects a same-cell update at cap"
+          echo "CONFIRMED SQL RED: the transaction counts unchanged or expired coverage as new capacity"
 
       - name: Apply research-only fix and run SQL GREEN tests
         working-directory: dss
