@@ -97,64 +97,7 @@ jobs:
         working-directory: dss
         run: |
           go test -count=1 ./pkg/rid/store/memstore
-          go test -run '^
-        if: matrix.backend == 'cockroach'
-        working-directory: dss
-        shell: bash
-        run: |
-          set +e
-          go test -count=1 -json ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root > ../tests.jsonl 2>&1
-          code=$?
-          set -e
-          echo "$code" > ../test-exit-code.txt
-          exit "$code"
-      - name: Report per-test outcome (including expected baseline failures)
-        if: always()
-        shell: bash
-        run: |
-          if [ -f tests.jsonl ]; then
-            python3 - <<'PY'
-          import json
-          from collections import Counter
-          rows=[]
-          for line in open("tests.jsonl"):
-              try:
-                  e=json.loads(line)
-              except ValueError:
-                  print(line.strip())
-                  continue
-              if e.get("Test") and e.get("Action") in ("pass","fail","skip"):
-                  rows.append((e["Test"],e["Action"],e.get("Elapsed",0)))
-          print(Counter(row[1] for row in rows))
-          with open("test-summary.tsv","w") as f:
-              for row in rows:
-                  print(*row,sep="\t")
-                  print(*row,sep="\t",file=f)
-          PY
-            if [ -f test-summary.tsv ]; then
-              echo '### Per-test results' >> "$GITHUB_STEP_SUMMARY"
-              echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-              cat test-summary.tsv >> "$GITHUB_STEP_SUMMARY"
-              echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-      - name: Upload independent evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.candidate }}-${{ matrix.backend }}
-          if-no-files-found: warn
-          path: |
-            upstream-sha.txt
-            candidate.txt
-            candidate.diff
-            tests.jsonl
-            test-summary.tsv
-            test-exit-code.txt
-      - name: Remove isolated database
-        if: always() && matrix.backend == 'cockroach'
-        run: docker rm -f dss-crdb-for-testing || true
- ./pkg/rid/store/raftstore
+          go test -run '^$' ./pkg/rid/store/raftstore
       - name: CockroachDB — identical real transaction tests
         if: matrix.backend == 'cockroach'
         working-directory: dss
