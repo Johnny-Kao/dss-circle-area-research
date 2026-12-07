@@ -1,0 +1,143 @@
+name: RID subscription cap — PR 2200 vs PR 2202
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/rid-subscription-pr2200-vs-pr2202
+    paths:
+      - '.github/workflows/rid-subscription-comparison.yml'
+      - 'research/pr*-production.patch'
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: ${{ matrix.candidate }} / ${{ matrix.backend }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [baseline, pr2200, pr2202]
+        backend: [memory, cockroach]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: interuss/dss
+          ref: 7f42a9cfe6d1362ae8069bc716dd55d3fb45c346
+          submodules: recursive
+          path: dss
+          persist-credentials: false
+      - name: Record provenance and apply only candidate production diff
+        working-directory: dss
+        env:
+          CANDIDATE: ${{ matrix.candidate }}
+        run: |
+          git rev-parse HEAD | tee ../upstream-sha.txt
+          printf '%s\n' "$CANDIDATE" > ../candidate.txt
+          if [ "$CANDIDATE" != baseline ]; then
+            git apply --check "../harness/research/${CANDIDATE}-production.patch"
+            git apply "../harness/research/${CANDIDATE}-production.patch"
+          fi
+          git diff --check
+          git diff -- pkg/rid/operations/subscription.go > ../candidate.diff
+      - name: Install identical existing research tests
+        working-directory: dss
+        run: |
+          for f in rid_subscription_update_limit_test.go rid_subscription_move_limit_test.go rid_subscription_memstore_research_test.go; do
+            cp "../harness/research/$f" "pkg/rid/operations/${f%_test.go}_comparison_test.go"
+          done
+          for f in rid_subscription_sql_research_test.go rid_subscription_time_sql_test.go; do
+            cp "../harness/research/$f" "pkg/rid/store/sqlstore/${f%_test.go}_comparison_test.go"
+          done
+          gofmt -w pkg/rid/operations/*_comparison_test.go pkg/rid/store/sqlstore/*_comparison_test.go
+          go env -w GOTOOLCHAIN=go1.25.5+auto
+          go version
+      - name: Start isolated CockroachDB and apply upstream migrations
+        if: matrix.backend == 'cockroach'
+        working-directory: dss
+        run: |
+          docker run -d --name dss-crdb-for-testing -p 26257:26257 -p 8080:8080 cockroachdb/cockroach:v24.1.3 start-single-node --insecure
+          ready=false
+          for i in $(seq 1 60); do
+            if docker logs dss-crdb-for-testing 2>&1 | grep -q 'nodeID'; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          for schema in rid scd aux_; do
+            go run ./cmds/db-manager/main.go migrate --schemas_dir "./build/db_schemas/$schema" --db_version latest --datastore_host localhost
+          done
+      - name: Memory Store and operations — identical test suite
+        if: matrix.backend == 'memory'
+        working-directory: dss
+        shell: bash
+        run: |
+          set +e
+          go test -count=1 -json ./pkg/rid/operations > ../tests.jsonl 2>&1
+          code=$?
+          set -e
+          echo "$code" > ../test-exit-code.txt
+          exit "$code"
+      - name: CockroachDB — identical real transaction tests
+        if: matrix.backend == 'cockroach'
+        working-directory: dss
+        shell: bash
+        run: |
+          set +e
+          go test -count=1 -json ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root > ../tests.jsonl 2>&1
+          code=$?
+          set -e
+          echo "$code" > ../test-exit-code.txt
+          exit "$code"
+      - name: Report per-test outcome (including expected baseline failures)
+        if: always()
+        shell: bash
+        run: |
+          if [ -f tests.jsonl ]; then
+            python3 - <<'PY'
+          import json
+          from collections import Counter
+          rows=[]
+          for line in open("tests.jsonl"):
+              try:
+                  e=json.loads(line)
+              except ValueError:
+                  print(line.strip())
+                  continue
+              if e.get("Test") and e.get("Action") in ("pass","fail","skip"):
+                  rows.append((e["Test"],e["Action"],e.get("Elapsed",0)))
+          print(Counter(row[1] for row in rows))
+          with open("test-summary.tsv","w") as f:
+              for row in rows:
+                  print(*row,sep="\t")
+                  print(*row,sep="\t",file=f)
+          PY
+            if [ -f test-summary.tsv ]; then
+              echo '### Per-test results' >> "$GITHUB_STEP_SUMMARY"
+              echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+              cat test-summary.tsv >> "$GITHUB_STEP_SUMMARY"
+              echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+      - name: Upload independent evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.candidate }}-${{ matrix.backend }}
+          if-no-files-found: warn
+          path: |
+            upstream-sha.txt
+            candidate.txt
+            candidate.diff
+            tests.jsonl
+            test-summary.tsv
+            test-exit-code.txt
+      - name: Remove isolated database
+        if: always() && matrix.backend == 'cockroach'
+        run: docker rm -f dss-crdb-for-testing || true
