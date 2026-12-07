@@ -1,0 +1,236 @@
+name: RID candidate D — final research gates
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/rid-subscription-candidate-d
+    paths:
+      - '.github/workflows/rid-subscription-final-qc.yml'
+      - 'research/rid_subscription_final_sql_test.go'
+permissions:
+  contents: read
+jobs:
+  matched-sql-comparison:
+    name: B/C/D — matched-runner benchmark and concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: interuss/dss
+          ref: 7f42a9cfe6d1362ae8069bc716dd55d3fb45c346
+          submodules: recursive
+          path: dss
+          persist-credentials: false
+      - name: Configure upstream Go toolchain
+        working-directory: dss
+        run: |
+          go env -w GOTOOLCHAIN=go1.25.5+auto
+          go version
+      - name: Start isolated CockroachDB and apply upstream migrations
+        working-directory: dss
+        run: |
+          docker run -d --name dss-crdb-for-testing -p 26257:26257 -p 8080:8080 cockroachdb/cockroach:v24.1.3 start-single-node --insecure
+          ready=false
+          for i in $(seq 1 60); do
+            if docker logs dss-crdb-for-testing 2>&1 | grep -q 'nodeID'; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          for schema in rid scd aux_; do
+            go run ./cmds/db-manager/main.go migrate --schemas_dir "./build/db_schemas/$schema" --db_version latest --datastore_host localhost
+          done
+      - name: Compare all candidates on the same isolated runner
+        working-directory: dss
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ../evidence
+          git rev-parse HEAD > ../evidence/upstream-sha.txt
+          cp ../harness/research/rid_subscription_final_sql_test.go pkg/rid/store/sqlstore/rid_subscription_final_research_test.go
+          gofmt -w pkg/rid/store/sqlstore/rid_subscription_final_research_test.go
+          flags=(--datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root)
+          prepare() {
+            local candidate="$1"
+            git restore --source=HEAD --staged --worktree -- pkg/rid
+            if [ "$candidate" = candidate-d ]; then
+              python3 ../harness/research/apply_rid_candidate_d.py
+              gofmt -w pkg/rid/repos/subscription.go pkg/rid/operations/subscription.go pkg/rid/operations/subscription_test.go pkg/rid/store/memstore/subscriptions.go pkg/rid/store/sqlstore/subscriptions.go
+            else
+              git apply --check "../harness/research/${candidate}-production.patch"
+              git apply "../harness/research/${candidate}-production.patch"
+            fi
+            git diff --check
+            git diff -- pkg/rid > "../evidence/${candidate}.diff"
+          }
+          failures=0
+          for candidate in pr2200 pr2202 candidate-d; do
+            prepare "$candidate"
+            if go test -count=20 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQLConcurrentUpdatesPreserveCapacity$' "${flags[@]}" 2>&1 | tee "../evidence/${candidate}-concurrency.log"; then
+              echo "$candidate concurrency PASS" | tee -a ../evidence/status.txt
+            else
+              echo "$candidate concurrency FAIL" | tee -a ../evidence/status.txt
+              failures=1
+            fi
+          done
+          # Rotate the candidate order to reduce systematic warm-up and drift bias.
+          for round in 1 2 3; do
+            case "$round" in
+              1) order=(pr2200 pr2202 candidate-d);;
+              2) order=(pr2202 candidate-d pr2200);;
+              3) order=(candidate-d pr2200 pr2202);;
+            esac
+            for candidate in "${order[@]}"; do
+              prepare "$candidate"
+              if go test -run '^$' -bench '^BenchmarkResearchSQLSubscriptionUpdate$' -benchtime=100x -count=1 -benchmem ./pkg/rid/store/sqlstore "${flags[@]}" 2>&1 | tee "../evidence/${candidate}-bench-${round}.log"; then
+                echo "$candidate round $round benchmark PASS" | tee -a ../evidence/status.txt
+              else
+                echo "$candidate round $round benchmark FAIL" | tee -a ../evidence/status.txt
+                failures=1
+              fi
+            done
+          done
+          exit "$failures"
+      - name: Upload comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matched-sql-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - name: Remove isolated database
+        if: always()
+        run: docker rm -f dss-crdb-for-testing || true
+  upstream-qc:
+    name: D — upstream ${{ matrix.gate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [unit-lint, cockroach]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: interuss/dss
+          ref: 7f42a9cfe6d1362ae8069bc716dd55d3fb45c346
+          submodules: recursive
+          path: dss
+          persist-credentials: false
+      - name: Configure upstream Go toolchain
+        working-directory: dss
+        run: |
+          go env -w GOTOOLCHAIN=go1.25.5+auto
+          go version
+      - name: Apply D prototype
+        working-directory: dss
+        run: |
+          python3 ../harness/research/apply_rid_candidate_d.py
+          gofmt -w pkg/rid/repos/subscription.go pkg/rid/operations/subscription.go pkg/rid/operations/subscription_test.go pkg/rid/store/memstore/subscriptions.go pkg/rid/store/sqlstore/subscriptions.go
+          git diff --check
+          git diff --stat
+      - name: Full Go unit target
+        if: matrix.gate == 'unit-lint'
+        working-directory: dss
+        run: make test-go-units
+      - name: Upstream Go lint
+        if: matrix.gate == 'unit-lint'
+        working-directory: dss
+        run: make go-lint
+      - name: Full CockroachDB unit target
+        if: matrix.gate == 'cockroach'
+        working-directory: dss
+        run: make test-go-units-crdb
+      - name: Cleanup CockroachDB
+        if: always() && matrix.gate == 'cockroach'
+        working-directory: dss
+        run: make cleanup-test-go-units-crdb
+  raft-integration:
+    name: D — ${{ matrix.backend }} local integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [raft, raft-cluster]
+    env:
+      COMPOSE_PROFILES: ${{ matrix.backend == 'raft' && 'with-raft' || '' }}
+      CORE_SERVICE_EXTRA_FLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: interuss/dss
+          ref: 7f42a9cfe6d1362ae8069bc716dd55d3fb45c346
+          submodules: recursive
+          path: dss
+          persist-credentials: false
+      - name: Configure upstream Go toolchain
+        working-directory: dss
+        run: |
+          go env -w GOTOOLCHAIN=go1.25.5+auto
+          go version
+      - name: Apply D prototype
+        working-directory: dss
+        run: |
+          python3 ../harness/research/apply_rid_candidate_d.py
+          gofmt -w pkg/rid/repos/subscription.go pkg/rid/operations/subscription.go pkg/rid/operations/subscription_test.go pkg/rid/store/memstore/subscriptions.go pkg/rid/store/sqlstore/subscriptions.go
+          git diff --check
+          git diff --stat
+      - name: Build candidate DSS image
+        working-directory: dss
+        run: make build-dss
+      - name: Configure upstream three-node Raft deployment
+        if: matrix.backend == 'raft-cluster'
+        run: |
+          echo "LOCAL_RUN_SCRIPT=build/dev/ci_infra/run_locally.sh" >> "$GITHUB_ENV"
+          echo "NUM_USS=3" >> "$GITHUB_ENV"
+          echo "CORE_SERVICE_CONTAINER=ci_infra_1-1-dss_loadbalancer-1" >> "$GITHUB_ENV"
+          echo "OAUTH_CONTAINER=ci_infra_1-1-oauth-1" >> "$GITHUB_ENV"
+          echo "EVICT_CONTAINER=ci_infra_1-1-dss-1" >> "$GITHUB_ENV"
+          echo "EVICT_STORE=raft" >> "$GITHUB_ENV"
+          echo "DSS_DOCKER_NETWORK=interop_ecosystem_network" >> "$GITHUB_ENV"
+      - name: Start local deployment
+        working-directory: dss
+        run: make down-locally start-locally
+      - name: Run upstream local probe
+        working-directory: dss
+        run: make probe-locally
+      - name: Run upstream qualification
+        working-directory: dss
+        run: make qualify-locally
+      - name: Run upstream eviction tests
+        working-directory: dss
+        run: make evict-locally
+      - name: Collect local service logs
+        if: always()
+        run: |
+          mkdir -p raft-logs
+          for c in $(docker ps -a --format '{{.Names}}'); do
+            docker logs "$c" > "raft-logs/${c}.log" 2>&1 || true
+          done
+      - name: Upload local integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.backend }}-logs
+          path: raft-logs/
+          if-no-files-found: warn
+      - name: Shut down local deployment
+        if: always()
+        working-directory: dss
+        run: make down-locally
