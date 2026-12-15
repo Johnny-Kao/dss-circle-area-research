@@ -295,7 +295,15 @@ func executeUpdateSubscription(ctx context.Context, repo repos.Repository, reque
 			"Subscription owned by %s, but %s attempted to modify", old.Owner, sub.Owner)
 	}
 
-	if err := checkSubscriptionCount(ctx, repo, sub); err != nil {
+	capacity, ok := repo.(repos.SubscriptionUpdateCapacity)
+	if !ok {
+		return nil, stacktrace.NewError("repository does not implement transaction-local subscription capacity")
+	}
+	count, err := capacity.MaxSubscriptionCountForUpdate(ctx, old, sub)
+	if err != nil {
+		return nil, stacktrace.Propagate(err, "Failed to fetch subscription count, rejecting request")
+	}
+	if err := validateSubscriptionCount(sub.Owner, count); err != nil {
 		return nil, err
 	}
 
@@ -319,10 +327,14 @@ func checkSubscriptionCount(ctx context.Context, repo repos.Repository, sub *rid
 	if err != nil {
 		return stacktrace.Propagate(err, "Failed to fetch subscription count, rejecting request")
 	}
+	return validateSubscriptionCount(sub.Owner, count)
+}
+
+func validateSubscriptionCount(owner dssmodels.Owner, count int) error {
 	if count >= maxSubscriptionsPerArea {
 		return stacktrace.Propagate(
 			stacktrace.NewErrorWithCode(dsserr.Exhausted, "Too many existing subscriptions in this area already"),
-			"%s had %d subscriptions in the area", sub.Owner, count)
+			"%s had %d subscriptions in the area", owner, count)
 	}
 	return nil
 }

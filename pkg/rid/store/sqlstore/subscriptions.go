@@ -8,6 +8,7 @@ import (
 	dsserr "github.com/interuss/dss/pkg/errors"
 	dssmodels "github.com/interuss/dss/pkg/models"
 	ridmodels "github.com/interuss/dss/pkg/rid/models"
+	"github.com/interuss/dss/pkg/rid/repos"
 	dssql "github.com/interuss/dss/pkg/sql"
 	"github.com/interuss/stacktrace"
 
@@ -87,6 +88,19 @@ func (r *repo) processOne(ctx context.Context, query string, args ...any) (*ridm
 // owner has in each one of these cells, and returns the number of subscriptions
 // in the cell with the highest number of subscriptions.
 func (r *repo) MaxSubscriptionCountInCellsByOwner(ctx context.Context, cells s2.CellUnion, owner dssmodels.Owner) (int, error) {
+	return r.maxSubscriptionCountAt(ctx, r.clock.Now(), cells, owner)
+}
+
+func (r *repo) MaxSubscriptionCountForUpdate(ctx context.Context, old, proposed *ridmodels.Subscription) (int, error) {
+	now := r.clock.Now()
+	cells := repos.NewlyOccupiedSubscriptionCells(now, old, proposed)
+	if len(cells) == 0 {
+		return 0, nil
+	}
+	return r.maxSubscriptionCountAt(ctx, now, cells, proposed.Owner)
+}
+
+func (r *repo) maxSubscriptionCountAt(ctx context.Context, now time.Time, cells s2.CellUnion, owner dssmodels.Owner) (int, error) {
 	// TODO:steeling this query is expensive. The standard defines the max sub
 	// per "area", but area is loosely defined. Since we may not have to be so
 	// strict we could keep this count in memory, (or in some other storage).
@@ -107,7 +121,7 @@ func (r *repo) MaxSubscriptionCountInCellsByOwner(ctx context.Context, cells s2.
       GROUP BY cell_id
     ) as q2`
 
-	row := r.QueryRow(ctx, query, owner, r.clock.Now(), dssql.CellUnionToCellIds(cells))
+	row := r.QueryRow(ctx, query, owner, now, dssql.CellUnionToCellIds(cells))
 	var ret int
 	err := row.Scan(&ret)
 	return ret, stacktrace.Propagate(err, "Error scanning subscription count row")

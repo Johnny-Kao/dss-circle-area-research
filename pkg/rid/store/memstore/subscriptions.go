@@ -15,6 +15,7 @@ import (
 	"github.com/interuss/dss/pkg/memstore/utils"
 	dssmodels "github.com/interuss/dss/pkg/models"
 	ridmodels "github.com/interuss/dss/pkg/rid/models"
+	"github.com/interuss/dss/pkg/rid/repos"
 	"github.com/interuss/dss/pkg/timestamp"
 	"github.com/interuss/stacktrace"
 )
@@ -165,9 +166,19 @@ func (r *repo) UpdateNotificationIdxsInCells(ctx context.Context, cells s2.CellU
 }
 
 func (r *repo) MaxSubscriptionCountInCellsByOwner(ctx context.Context, cells s2.CellUnion, owner dssmodels.Owner) (int, error) {
+	return r.maxSubscriptionCountAt(timestamp.MustFromContext(ctx), cells, owner)
+}
 
+func (r *repo) MaxSubscriptionCountForUpdate(ctx context.Context, old, proposed *ridmodels.Subscription) (int, error) {
 	now := timestamp.MustFromContext(ctx)
+	cells := repos.NewlyOccupiedSubscriptionCells(now, old, proposed)
+	if len(cells) == 0 {
+		return 0, nil
+	}
+	return r.maxSubscriptionCountAt(now, cells, proposed.Owner)
+}
 
+func (r *repo) maxSubscriptionCountAt(now time.Time, cells s2.CellUnion, owner dssmodels.Owner) (int, error) {
 	want := cellSet(cells)
 	counts := make(map[s2.CellID]int, len(cells))
 	for rec := range r.liveSubscriptionsInCells(now, cells, &owner) {

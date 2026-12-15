@@ -49,3 +49,33 @@ type Subscription interface {
 	// Count the number of existing subscriptions
 	CountSubscriptions(ctx context.Context) (int64, error)
 }
+
+/*
+SubscriptionUpdateCapacity is a transaction-local capability. The Raft
+
+	operation applies against the underlying memory repository.
+*/
+type SubscriptionUpdateCapacity interface {
+	MaxSubscriptionCountForUpdate(ctx context.Context, old, proposed *ridmodels.Subscription) (int, error)
+}
+
+// NewlyOccupiedSubscriptionCells uses the same time basis as the aggregate.
+func NewlyOccupiedSubscriptionCells(now time.Time, old, proposed *ridmodels.Subscription) s2.CellUnion {
+	if proposed.EndTime == nil || proposed.EndTime.Before(now) {
+		return nil
+	}
+	if old.EndTime == nil || old.EndTime.Before(now) {
+		return proposed.Cells
+	}
+	previous := make(map[s2.CellID]struct{}, len(old.Cells))
+	for _, cell := range old.Cells {
+		previous[cell] = struct{}{}
+	}
+	var added s2.CellUnion
+	for _, cell := range proposed.Cells {
+		if _, ok := previous[cell]; !ok {
+			added = append(added, cell)
+		}
+	}
+	return added
+}
