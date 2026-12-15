@@ -530,3 +530,11 @@ func TestInsertTooManySubscription(t *testing.T) {
 	require.Equal(t, dsserr.Exhausted, stacktrace.GetCode(err))
 	require.Nil(t, ret)
 }
+
+func (r *fakeSubscriptionRepo) MaxSubscriptionCountForUpdate(ctx context.Context, old, proposed *ridmodels.Subscription) (int, error) {
+	cells := repos.NewlyOccupiedSubscriptionCells(timestamp.MustFromContext(ctx), old, proposed)
+	if len(cells) == 0 {
+		return 0, nil
+	}
+	return r.MaxSubscriptionCountInCellsByOwner(ctx, cells, proposed.Owner)
+}
