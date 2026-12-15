@@ -1,0 +1,56 @@
+name: RID isolated review comparison
+on:
+  push:
+    branches:
+      - research/rid-subscription-candidate-e
+permissions:
+  contents: read
+jobs:
+  regression:
+    name: ${{ matrix.candidate }} / ${{ matrix.backend }}
+    if: github.repository == 'Johnny-Kao/dss-circle-area-research'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [D, PR2202-control]
+        backend: [memory, cockroach]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.candidate == 'D' && 'f1c016c51bb943d4a458906778efc4ae05e2a86d' || github.sha }}
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify revision and configure toolchain
+        run: |
+          git rev-parse HEAD
+          git diff --check 7f42a9cfe6d1362ae8069bc716dd55d3fb45c346 HEAD
+          go env -w GOTOOLCHAIN=go1.25.5+auto
+          go version
+      - name: Memory and operation regression tests
+        if: matrix.backend == 'memory'
+        run: go test -count=1 ./pkg/rid/operations ./pkg/rid/store/memstore
+      - name: Start isolated CockroachDB
+        if: matrix.backend == 'cockroach'
+        run: |
+          docker run -d --name dss-crdb-for-testing -p 26257:26257 -p 8080:8080 cockroachdb/cockroach:v24.1.3 start-single-node --insecure
+          ready=false
+          for i in $(seq 1 60); do
+            if docker logs dss-crdb-for-testing 2>&1 | grep -q 'nodeID'; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          for schema in rid scd aux_; do
+            go run ./cmds/db-manager/main.go migrate --schemas_dir "./build/db_schemas/$schema" --db_version latest --datastore_host localhost
+          done
+      - name: SQL regression tests
+        if: matrix.backend == 'cockroach'
+        run: go test -count=1 -v ./pkg/rid/store/sqlstore -run '^TestResearchSQL' --datastore_host localhost --datastore_port 26257 --datastore_ssl_mode disable --datastore_user root
+      - name: Remove isolated database
+        if: always() && matrix.backend == 'cockroach'
+        run: docker rm -f dss-crdb-for-testing || true
