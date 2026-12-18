@@ -95,6 +95,10 @@ func TestResearchSQLSearchLimitActualBackend(t *testing.T) {
     require.NoError(t, err)
     _, err = store.Transact(ctx, req)
     t.Logf("real_sql: update_err=%v, error_code=%v", err, stacktrace.GetCode(err))
+    postCount, postErr := repo.MaxSubscriptionCountInCellsByOwner(ctx, s2.CellUnion{fullCell}, owner)
+    require.NoError(t, postErr)
+    t.Logf("real_sql: full_cell_count_after_update=%d", postCount)
+    require.Equal(t, 11, postCount, "proof that SQL truncation actually increased the full cell to 11")
     require.Equal(t, dsserr.Exhausted, stacktrace.GetCode(err),
         "invariant violation: update entered an already-full cell")
 }
