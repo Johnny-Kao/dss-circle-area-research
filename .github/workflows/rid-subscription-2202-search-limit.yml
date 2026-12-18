@@ -1,0 +1,99 @@
+name: RID #2202 capacity truncation — CockroachDB RED
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/rid-subscription-2202-search-limit
+    paths:
+      - '.github/workflows/rid-subscription-2202-search-limit.yml'
+      - 'research/rid_subscription_pr2202_sql_actual_backend_test.go'
+
+permissions:
+  contents: read
+
+jobs:
+  real-sql-red:
+    name: CockroachDB real SQL operation RED
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout research evidence
+        uses: actions/checkout@v4
+        with:
+          path: research
+          persist-credentials: false
+
+      - name: Checkout pinned maintainer branch source
+        uses: actions/checkout@v4
+        with:
+          repository: Orbitalize/dss
+          ref: e957af951a320e8ac6974b7c1d4c76874f761d9b
+          path: dss
+          persist-credentials: false
+
+      - name: Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: dss/go.mod
+          cache: false
+
+      - name: Record exact source and inject research-only regression
+        run: |
+          git -C dss rev-parse HEAD | tee upstream-sha.txt
+          cp research/research/rid_subscription_pr2202_sql_actual_backend_test.go dss/pkg/rid/store/sqlstore/rid_subscription_search_limit_sql_research_test.go
+          (cd dss && gofmt -w pkg/rid/store/sqlstore/rid_subscription_search_limit_sql_research_test.go)
+          git -C dss diff --check
+
+      - name: Start isolated CockroachDB
+        run: |
+          docker run -d --name dss2202-crdb -p 26257:26257 -p 8080:8080 cockroachdb/cockroach:v24.1.3 start-single-node --insecure
+          for i in $(seq 1 60); do
+            if docker logs dss2202-crdb 2>&1 | grep -q 'nodeID'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs dss2202-crdb
+          exit 1
+
+      - name: Migrate real RID schema
+        working-directory: dss
+        run: |
+          go run ./cmds/db-manager/main.go migrate --schemas_dir ./build/db_schemas/rid --db_version latest --datastore_host localhost
+
+      - name: Confirm expected RED (no setup failure accepted)
+        working-directory: dss
+        shell: bash
+        run: |
+          set +e
+          go test -count=1 -v ./pkg/rid/store/sqlstore             -run '^TestResearchSQLSearchLimitActualBackend$'             --datastore_host localhost --datastore_port 26257             --datastore_ssl_mode disable --datastore_user root             2>&1 | tee ../sql-limit-red.log
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -ne 0
+          grep -F -q 'API_covering_cells=1801' ../sql-limit-red.log
+          grep -F -q 'matches=10000 full_cell_seen=0 total_rows=10012 full_cell_count=10' ../sql-limit-red.log
+          grep -F -q 'update_err=<nil>' ../sql-limit-red.log
+          grep -F -q 'invariant violation: update entered an already-full cell' ../sql-limit-red.log
+          grep -F -q -- '--- FAIL: TestResearchSQLSearchLimitActualBackend' ../sql-limit-red.log
+          if grep -E -q 'build failed|setup failed|connection refused|no required module|syntax error|FAIL[[:space:]]+github.com/interuss/dss/pkg/rid/store/sqlstore[[:space:]]+\[build failed\]' ../sql-limit-red.log; then
+            echo "Unexpected setup/build failure"
+            exit 1
+          fi
+          echo "CONFIRMED RED: production #2202 update accepts full cell after bounded SQL search"
+          echo "### CONFIRMED RED" >> "$GITHUB_STEP_SUMMARY"
+          echo "CockroachDB 24.1.3 returned 10,000 of 10,012 matching subscriptions; full-cell rows were omitted and production #2202 update was incorrectly accepted." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rid-2202-actual-cockroachdb-red
+          if-no-files-found: warn
+          path: |
+            upstream-sha.txt
+            sql-limit-red.log
+
+      - name: Remove isolated CockroachDB
+        if: always()
+        run: docker rm -f dss2202-crdb || true
