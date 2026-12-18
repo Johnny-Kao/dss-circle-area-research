@@ -1,62 +1,70 @@
-# RID subscription update: search result-limit regression (#2202)
+# InterUSS DSS #2202 — RID capacity count false acceptance under SQL result limit
 
-Date: 2026-12-19 (Asia/Taipei)  
-Scope: **independent research only** in Johnny-Kao/dss-circle-area-research. No upstream PR update.
+Date: 2026-12-19 (Taiwan)  
+Research repo: `Johnny-Kao/dss-circle-area-research`  
+Research branch: `research/rid-subscription-2202-search-limit`  
+Upstream PR: https://github.com/interuss/dss/pull/2202  
+Frozen tested code: `Orbitalize/dss` `subfixes` HEAD `e957af951a320e8ac6974b7c1d4c76874f761d9b`.
 
-## Source and baseline
+## Status
 
-- Upstream proposal: https://github.com/interuss/dss/pull/2202
-- Tested source: Orbitalize/dss `subfixes`, commit `e957af951a320e8ac6974b7c1d4c76874f761d9b`.
-- Production logic: `pkg/rid/operations/subscription.go` uses `SearchSubscriptionsByOwner` then counts returned subscriptions per cell, ignoring the subscription being updated.
-- SQL repository: `pkg/rid/store/sqlstore/subscriptions.go` implements `SearchSubscriptionsByOwner` with `LIMIT $4`, with `$4 = dssmodels.MaxResultLimit = 10000`. It does not specify `ORDER BY`.
-- Memory repository: `pkg/rid/store/memstore/subscriptions.go` returns an error if matches exceed 10000.
+**RED reproduced with a real CockroachDB v24.1.3 backend, production RID SQL store and production #2202 operation handler.** The geo request covers a valid S2 level-13 area, accepted by the same `geo.Covering` routine used by the RID v2 API. No upstream changes have been made.
 
-## Reproduction (SQL-limit-equivalent repository)
+## Root cause
 
-The attached test (`research/rid_subscription_pr2202_search_limit_test.go`) uses the **production #2202 operation function** and existing test fake, wrapped by a repository implementation that reproduces the SQL search's 10000-row limit with one explicitly chosen, SQL-permitted row ordering.
+`SearchSubscriptionsByOwner` (SQL store) limits returned results to `dssmodels.MaxResultLimit = 10000`, without `ORDER BY`. `#2202` uses the returned *list* to enforce the 10 live subscriptions per cell capacity invariant. The preexisting aggregate `MaxSubscriptionCountInCellsByOwner` does not truncate at 10000.
 
-- Existing same-owner subscriptions: 10,000 distributed across 2,000 distinct level-13 S2 cells (5 live subscriptions per cell).
-- One additional level-13 cell has 10 live subscriptions and is at the capacity limit.
-- An existing subscription outside those queried cells is updated to cover all 2,001 cells.
-- Total matching rows: **10,010**.
-- SQL-equivalent limit returns **10,000** rows; the full cell's 10 rows do not appear in that valid result ordering.
-- Control with unlimited repository: **correctly returns `Exhausted`**.
-- Actual #2202 operation with SQL-equivalent bounded search: **returns `nil` error and allows the update**, violating the intended 10-per-cell limit.
-- Existing #2202 regression test `TestUpdateSubscriptionCountLimit`: **passes**.
+The memory store instead reports an error when the result set exceeds 10000. Therefore SQL and memory store behavior diverges.
 
-The failing assertion is intentional: this is a regression proof (RED), not a proposed production patch.
+## Real CockroachDB reproduction
 
-### Captured test output
+The file `research/rid_subscription_pr2202_sql_actual_backend_test.go` contains a standalone `TestResearchSQLSearchLimitActualBackend` for injection into `pkg/rid/store/sqlstore` of the tested upstream commit.
 
+- Geo/API boundary: rectangle latitude 24.82..25.24, longitude 121.31..121.81, accepted by `geo.Covering` (2500 km² area cap); generates **1801** S2 level-13 cells.
+- First **1667** of those cells contain **6** live subscriptions each = **10002** records, with no cell full.
+- One other cell contains **10** live subscriptions = full.
+- Requested update covers all **1801** cells. It moves an existing subscription outside the area into them.
+- **10012** existing live subscriptions match the geography. The SQL repository returns **10000** due to its limit, omitting all **10** rows in the full cell in the observed database query plan.
+- Independent aggregate count for the full cell returns **10** (correct).
+- The `store.Transact` update using the actual #2202 operation handler **returns nil error**, although that cell was already at capacity.
+- The assertion requiring `dsserr.Exhausted` fails intentionally (RED).
+
+Observed test output:
 ```text
-raw=10010, limited=10000, full_seen=0, distinct_cells=2001
-update_error=<nil>
+real_sql: API_covering_cells=1801 matches=10000 full_cell_seen=0 total_rows=10012 full_cell_count=10
+real_sql: update_err=<nil>, error_code=65535
 expected: dsserr.Exhausted (0x6)
-actual:   no error (0xffff from GetCode)
---- FAIL: TestResearchSQLSearchLimitMustNotAllowFullCell
---- PASS: TestUpdateSubscriptionCountLimit (including all three subtests)
+actual:   no error
+--- FAIL: TestResearchSQLSearchLimitActualBackend
 ```
 
-### Reproduce
+Environment: native macOS arm64, Go 1.27.3, CockroachDB Docker v24.1.3, upstream SQL migrations to 4.1.0 applied. Only the **isolated local checkout's** go.mod declaration was downgraded from 1.27.4 to 1.27.3 to use locally available Go; no production logic was changed or pushed.
 
-Place `research/rid_subscription_pr2202_search_limit_test.go` in an independent checkout of upstream commit `e957af95` as `pkg/rid/operations/subscription_search_limit_research_test.go`.
+## How to reproduce
 
+1. Check out upstream `e957af951a320e8ac6974b7c1d4c76874f761d9b`.
+2. Copy `research/rid_subscription_pr2202_sql_actual_backend_test.go` into `pkg/rid/store/sqlstore` as `rid_subscription_search_limit_sql_research_test.go`.
+3. Start an isolated CockroachDB 24.1.3; apply `build/db_schemas/rid` migrations, using `cmds/db-manager`.
+4. Run:
 ```sh
-go test ./pkg/rid/operations -run 'TestResearchSQLSearchLimitMustNotAllowFullCell|TestUpdateSubscriptionCountLimit' -count=1 -v
+go test -count=1 -v ./pkg/rid/store/sqlstore \
+  -run '^TestResearchSQLSearchLimitActualBackend$' \
+  --datastore_host localhost --datastore_port 26257 \
+  --datastore_ssl_mode disable --datastore_user root
 ```
 
-Execution environment: macOS arm64, local Go 1.27.3. The isolated checkout's `go.mod` toolchain declaration was changed **locally only** from 1.27.4 to 1.27.3 to permit testing; no production Go code was modified.
+The test is expected to fail at the specific capacity rejection assertion. The test's normal setup/cleanup runs in the isolated RID SQL test store.
 
-## Interpretation and remaining work
+## Confidence and limitations
 
-- This proves a **feasible algorithmic false acceptance** for any SQL result ordering that omits the already-full cell after truncation. Since SQL specifies no ordering, such truncation is permitted. It does **not** show that CockroachDB will consistently return precisely that ordering.
-- This is a **simulation of the SQL LIMIT contract** using the real production operation, **not** a CockroachDB integration run. Direct CockroachDB regression and a request-geography reachability check remain outstanding.
-- The mechanism does not add a second cleanup or deletion path. `SearchSubscriptionsByOwner` filters expired entries at read time; separate eviction handles physical deletion.
-- The minimal design concern is that a **bounded result-list query** has replaced the **aggregate count query** for enforcing a safety invariant. A query limit designed for search results is not equivalent to an exhaustive count.
-- Do not describe this as confirmed in-production exploitability or a universal failure; prioritize a real SQL integration test before asking the maintainer to change implementation.
+- **Confirmed:** actual SQL store truncation and actual operation-level capacity false acceptance; not a mock.
+- **Confirmed:** polygon passes `geo.Covering` used by normal API requests; approximately 1801 level-13 cells under the area cap.
+- **Not claimed:** a full live HTTP authentication/authorization request was made, or a deployed DSS pool was attacked.
+- **Not claimed:** all SQL plans will return the same row subset. The actual observed Cockroach query plan did.
+- **Not claimed:** the issue affects normal small-data deployments; requires at least >10000 matching records for one owner across the requested geography.
+- Existing #2202 3 regression tests remain PASS.
+- This is not a second cleanup/eviction path; it is a limited-search/count mismatch.
 
-## Prior related research
+## Proposed next communication
 
-- `research/rid-subscription-pr2200-vs-pr2202`
-- `research/rid-subscription-candidate-d`
-- `research/rid-subscription-candidate-d2`
+After reproducibility in the existing research repo's GitHub Actions, provide the maintainer the small regression evidence and request guidance on counting without relying on a bounded search list. Avoid reopening debate about updating expired records unless specifically asked.
