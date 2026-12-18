@@ -27,12 +27,14 @@ The file `research/rid_subscription_pr2202_sql_actual_backend_test.go` contains 
 - **10012** existing live subscriptions match the geography. The SQL repository returns **10000** due to its limit, omitting all **10** rows in the full cell in the observed database query plan.
 - Independent aggregate count for the full cell returns **10** (correct).
 - The `store.Transact` update using the actual #2202 operation handler **returns nil error**, although that cell was already at capacity.
+- A second aggregate count of the same full cell **after** the update returns **11**, confirming the database state actually violates the 10-per-cell capacity limit.
 - The assertion requiring `dsserr.Exhausted` fails intentionally (RED).
 
 Observed test output:
 ```text
 real_sql: API_covering_cells=1801 matches=10000 full_cell_seen=0 total_rows=10012 full_cell_count=10
 real_sql: update_err=<nil>, error_code=65535
+real_sql: full_cell_count_after_update=11
 expected: dsserr.Exhausted (0x6)
 actual:   no error
 --- FAIL: TestResearchSQLSearchLimitActualBackend
