@@ -69,4 +69,17 @@ The test is expected to fail at the specific capacity rejection assertion. The t
 
 ## Proposed next communication
 
-After reproducibility in the existing research repo's GitHub Actions, provide the maintainer the small regression evidence and request guidance on counting without relying on a bounded search list. Avoid reopening debate about updating expired records unless specifically asked.
+The independent GitHub Actions run has now confirmed the same RED. The evidence is ready to share with the maintainer after deciding on the most concise comment. Avoid reopening debate about updating expired records unless specifically asked.
+
+## Independent GitHub Actions confirmation
+
+- Workflow: [CockroachDB real SQL operation RED](https://github.com/Johnny-Kao/dss-circle-area-research/actions/runs/50331391614)
+- Run #50331391614: **SUCCESS**. Expected RED identified; setup and migrations successful; test fails on the intended capacity assertion, and workflow classifies this correctly as a reproduced bug rather than a CI failure.
+- Actual runner log:
+```text
+real_sql: API_covering_cells=1801 matches=10000 full_cell_seen=0 total_rows=10012 full_cell_count=10
+real_sql: update_err=<nil>, error_code=65535
+real_sql: full_cell_count_after_update=11
+CONFIRMED RED: production #2202 update accepts full cell after bounded SQL search
+```
+- The run checks out the frozen maintainer revision `e957af95`, applies no changes to production source, uses CockroachDB 24.1.3 plus current RID migrations, then uploads the failure log.
